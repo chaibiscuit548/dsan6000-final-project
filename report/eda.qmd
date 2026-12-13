@@ -1,0 +1,78 @@
+---
+format:
+  typst:
+    papersize: us-letter
+    margin: {x: 0.75in, y: 0.65in}
+    fontsize: 9.5pt
+    page-numbering: "1"
+    mainfont: Carlito  # metric-compatible with Calibri (Calibri is not available on Linux)
+    font-paths: ../fonts
+execute:
+  echo: false
+---
+
+```{=typst}
+#set document(title: "EDA: A Shelter Census That Remembers")
+#align(center, block(below: 1.4em, text(size: 16pt, weight: "bold")[EDA: A Shelter Census That Remembers]))
+#set par(leading: 0.75em, spacing: 1.25em, justify: false)
+#show heading: set text(size: 11pt, weight: "bold")
+#show heading: set block(above: 1.6em, below: 0.8em)
+#show figure: set block(above: 1.2em, below: 1.4em)
+#show figure.caption: set text(size: 8.5pt, style: "italic")
+#show figure.caption: set align(left)
+#show table: set text(size: 8.5pt)
+#set table(inset: (x: 5pt, y: 4pt))
+#show table.cell.where(y: 0): set text(weight: "bold")
+```
+
+```{python}
+import json, pathlib
+import datetime as dt
+S = json.loads(pathlib.Path("../data/processed/stats.json").read_text())
+sh = S["shares"]
+ll = S["leadlag"]
+L = S["ll79"]
+pct = lambda x: f"{x:.0%}"
+about = lambda n: f"{round(n, -2):,.0f}"  # prose numbers, to the nearest hundred
+month = lambda d: dt.date.fromisoformat(d).strftime("%B %Y")
+short = lambda d: dt.date.fromisoformat(d).strftime("%b %Y")
+```
+
+This report explores New York City's homeless shelter data ahead of a larger project that asks three questions: how the shelter population has changed since 2013, whether evictions and 311 homelessness requests predict shelter demand, and whether those signals improve a forecast of next month's family shelter count. It answers the first question, takes an early look at the second, and checks the quality of every data source.
+
+**Data.** All data comes from NYC Open Data: the daily shelter census from the NYC Department of Homeless Services (DHS), `{python} short(S['first'])` to `{python} short(S['last'])` (`{python} f"{S['days']:,}"` days); residential evictions (since 2017); 311 homelessness requests (since 2020); and the city's Local Law 79 report, which counts people in shelters run by every city agency (since 2023).
+
+## How has the shelter population changed?
+
+![People in DHS shelters by household type, monthly average. The shaded band marks the main asylum-seeker arrival period.](../figures/fig1_census_mix.png){#fig-census width=100%}
+
+The number of people in DHS shelters roughly **doubled in 27 months**, from about `{python} about(S['trough_n'])` in `{python} month(S['trough'])` (the low point after COVID) to about `{python} about(S['peak_n'])` in `{python} month(S['peak'])`, including `{python} about(S['children_peak'])` children. **Families with children account for `{python} pct(S['fwc_share_of_rise'])` of that rise**, and their share of everyone in shelter grew from `{python} pct(sh['2021-08-01']['fwc'])` to `{python} pct(sh['2023-11-01']['fwc'])` as asylum seekers arrived.
+
+Since the peak, the count has eased only to about `{python} about(S['latest_n'])`. Families are leaving, but single adults keep arriving: single men now make up `{python} pct(sh['2026-11-01']['men'])` of people in shelter, up from `{python} pct(sh['2014-01-01']['men'])` in 2014.
+
+## Who does the census leave out?
+
+The DHS census counts only shelters run by DHS. We confirmed this against the Local Law 79 report: its DHS figure matches ours within `{python} L['max_abs_diff']` people in each of the `{python} L['months_compared']` months where both exist.
+
+Asylum seekers housed in the city's separate emergency centers are not included. Those centers held another `{python} about(L['herrc_peak_n'])` people at their peak in `{python} month(L['herrc_peak'])`, bringing the city's total to about `{python} about(L['combined_at_herrc_peak'])`. By `{python} month(L['herrc_latest'])` they held only `{python} f"{L['herrc_latest_n']:,}"`, yet the DHS count barely fell, which suggests some of those residents moved into DHS shelters. The final analysis will track the emergency centers as a separate series.
+
+## Do evictions or 311 requests predict shelter demand?
+
+![Residential evictions and 311 homelessness requests per month, 3-month rolling average. The shaded band marks the eviction moratorium; the 2026 gap is a 311 outage.](../figures/fig2_drivers.png){#fig-drivers width=100%}
+
+Citywide, not clearly. Before the eviction moratorium, evictions had only a weak link to changes in the family shelter count six months later (correlation `{python} ll['evictions_pre']['6']`, from 38 months of data). After the moratorium the link turns strongly negative (`{python} str(ll['evictions_post']['6']).replace('-', '−')`), but that reflects two trends happening at the same time, not cause and effect: evictions climbed back while the family count fell from its 2023 peak.
+
+311 homelessness requests mostly rise and fall with the seasons, peaking each summer, and track the shelter count only weakly (correlation of at most `{python} max(ll['homeless_311'].values())`).
+
+**Takeaway:** answering this question needs data by community district, with the moratorium and the asylum-seeker period accounted for.
+
+## Data quality, and how we'll handle each issue
+
+| Issue | What we found | How we'll handle it |
+|---|-------|-----|
+| Renamed columns | The older DHS file (before March 2021) cuts off 5 column names, e.g. `families_with_children_in`. The two files meet exactly on March 1, 2021 with no overlap, and each day's groups add up to the total. | Rename the columns when cleaning (a test of Iceberg's schema changes), then stack the two files. |
+| Missing days | `{python} S['missing_days']` days are missing, all before 2019. | Use monthly averages, and flag the gaps instead of filling them. |
+| Sudden jumps | 4 one-day jumps of 1,000 to 1,200 people that never reverse (Apr 2014, Apr 2019, Jul 2021, Apr 2024), mostly in families. They are likely changes in how DHS counts. | Treat them as breaks in the forecast model. |
+| 311 categories and outage | "Homeless Encampment" was renamed "Encampment" in 2020, and "Homeless Street Condition" was retired in 2021. 18% of requests have no community district. Almost no requests were recorded from Jan 31 to Feb 25, 2026. | Combine the categories into one, and leave out February 2026 (the gap in @fig-drivers). |
+| Eviction records | Residential evictions are coded both `Residential` and `R`. 1,182 records are duplicates, and 8.8% have no community district. | Treat both codes as residential, and remove the duplicates. |
+| What location means | The shelter count by community district shows where a shelter is, not where its residents came from. | Compare districts with care in the district-level analysis. |

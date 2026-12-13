@@ -1,0 +1,74 @@
+---
+format:
+  typst:
+    papersize: us-letter
+    margin: {x: 0.75in, y: 0.6in}
+    fontsize: 9.5pt
+    page-numbering: ""
+    mainfont: Carlito  # metric-compatible with Calibri (Calibri is not available on Linux)
+    font-paths: ../fonts
+execute:
+  echo: false
+---
+
+```{=typst}
+#set document(title: "Spark: Loading 23 Million 311 Requests into the Shelter Lakehouse")
+#align(center, block(below: 1em, text(size: 15pt, weight: "bold")[Spark: Loading 23 Million 311 Requests into the Shelter Lakehouse]))
+#set par(leading: 0.62em, spacing: 0.95em, justify: false)
+#show heading: set text(size: 10.5pt, weight: "bold")
+#show heading: set block(above: 1.05em, below: 0.6em)
+#show figure: set block(above: 0.9em, below: 0.9em)
+#show figure.caption: set text(size: 8.5pt, style: "italic")
+#show figure.caption: set align(left)
+#show table: set text(size: 8.5pt)
+#set table(inset: (x: 5pt, y: 2.6pt))
+#show table.cell.where(y: 0): set text(weight: "bold")
+```
+
+This stage loads the full NYC 311 Service Requests table into Apache Iceberg tables on S3 and builds the district-by-month panel that research question 2 needs: do evictions and 311 requests in a community district lead its shelter count? The input is **23,320,123 requests** (January 2020 to November 2026, 45 columns), pulled from NYC Open Data into S3 as 83 monthly gzipped JSON files. That is 3.2 GB compressed and about 30 GB uncompressed, almost four times the 8 GB of RAM on my development instance. The job also loads 125,650 residential evictions and the DHS shelter census, both by community district and daily citywide.
+
+## Cluster
+
+Spark 4.1.4 ran in standalone mode. The master and driver ran on my development instance (t3.large), and **four m5.large workers** (2 vCPUs, 8 GB RAM, 40 GB disk each) each ran one executor with a 4 GB heap, for **8 cores** in total. A script launches the workers with the AWS CLI, and each installs Java and Spark at boot. The lab account blocks instance types larger than "large", and Iceberg 1.12 has no runtime for Spark 4.3 (the HW7 version), so I used Spark 4.1.
+
+```{=typst}
+#figure(
+  grid(columns: (2.55fr, 1.61fr), gutter: 10pt, align: top,
+    image("../figures/fig3_master_ui.png"),
+    image("../figures/fig4_executors.png")),
+  caption: [Left: Master UI with 4 workers, 8 cores, and the finished 6.5-minute run. Right: Executors tab for the same run (app-20261130182628-0000). Each worker read about 0.8 GB and ran 67 to 89 tasks, with none failed.],
+)
+```
+
+## The job
+
+| Step | Iceberg table | Rows | Time |
+|---------------------------|-----------|-----:|-----:|
+| 311 requests: typed, mapped to 59 community districts | `silver.sr311` | 23,320,123 | 314 s |
+| Evictions: residential only, duplicates removed | `silver.evictions` | 125,650 | 17 s |
+| Shelter census by community district | `silver.census_by_district` | 5,711 | 4 s |
+| Daily DHS census: 5 cut-off column names renamed in Iceberg | `silver.dhs_daily` | 4,781 | 14 s |
+| District-by-month panel: 311 counts, evictions, shelter census | `gold.district_month` | 4,897 | 24 s |
+| **Total, 4 workers (8 cores)** | | | **373 s** |
+
+The run read 3.4 GB from S3, wrote 1.3 GB of Parquet (partitioned by month), and moved only 0.15 GB between machines. Executors did 38.6 minutes of work in 6.2 minutes.
+
+## What I learned
+
+**More machines helped more than more cores.** I repeated the full load with fewer resources:
+
+| Cluster | Cores | 311 step | Whole job |
+|-----------------------------------|----:|----:|----:|
+| 4 workers | 8 | 314 s | 373 s |
+| 4 workers, limited to 4 cores (`spark.cores.max`) | 4 | 358 s | 419 s |
+| 2 workers | 4 | 550 s | 613 s |
+
+Halving the machines made the 311 step 1.75 times slower, but halving the cores on the same machines cost only 14%. An m5.large's 2 vCPUs share one physical core, so a second task on the same machine adds little.
+
+**My first run failed.** To remove duplicate requests, it sorted all 23 million full rows across the cluster. That filled the workers' default 8 GB disks, and executors were killed for running out of memory. The main fix was to the design, not the hardware. Each input file holds one month, so the first load now simply appends, and each task writes its own month of the table. Duplicates are checked on the request ID alone, and none were found. I also gave workers 40 GB disks and executors 1 GB of memory overhead.
+
+**Updates.** Later loads use Iceberg's `MERGE INTO`, which inserts new requests and replaces those whose status changed. To test it I re-pulled November 2026, but Open Data had not refreshed yet, so the pull was identical and the merge correctly changed nothing, in 66 seconds. I will repeat it after a daily refresh. The cluster cost about \$0.30 in EC2 time.
+
+## Next steps
+
+The final report will use `gold.district_month` to test whether evictions and 311 requests lead each district's shelter count (question 2), allowing for the eviction moratorium and the asylum-seeker period. It will also forecast next month's family census (question 3).
