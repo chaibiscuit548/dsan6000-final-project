@@ -319,7 +319,23 @@
 <span id="cb1-30"><a href="#cb1-30" aria-hidden="true" tabindex="-1"></a>renamed_ex <span class="op">=</span> <span class="st">"families_with_children_in"</span> <span class="cf">if</span> <span class="st">"families_with_children_in"</span> <span class="kw">in</span> renamed <span class="cf">else</span> renamed[<span class="dv">0</span>]</span>
 <span id="cb1-31"><a href="#cb1-31" aria-hidden="true" tabindex="-1"></a>SITE <span class="op">=</span> <span class="st">"https://chaibiscuit548.github.io/dsan6000-final-project"</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </div></div>
-<div id="0cdbc907" class="cell markdown">
+<div id="cf8d1221" class="cell markdown">
+<div class="callout callout-style-default callout-note no-icon callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon no-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">Note</span>In brief
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p>New York City counts the people in its homeless shelters every day, but each day’s count replaces the last one online. This project saves every version, so the numbers can be checked later exactly as they were first published.</p>
+<p>The count nearly doubled in just over two years, from about 45,000 people in August 2021 to about 89,100 in November 2023. Most of the increase was families with children, as asylum seekers arrived, and the count has barely come down since.</p>
+<p>I tested whether two warning signs the city already collects, evictions and 311 calls about homelessness, showed a rise coming. They did not: neither one predicted where or when shelter numbers would grow, and the best forecast of next month simply follows the recent trend. A likely reason is that the surge came from new arrivals, not evictions, and people call 311 about homelessness they can see on the street, not about families inside shelters.</p>
+<p>The rest of this report covers the data, the AWS and Spark setup, and the statistics behind these findings. The <a href="https://chaibiscuit548.github.io/dsan6000-final-project/presentation/shelter_311_slides.pptx">presentation slides</a> tell the same story for a general audience.</p>
+</div>
+</div>
 <p><em>A PDF of this report is under “Other Formats” above. The code is in the <a href="https://github.com/chaibiscuit548/dsan6000-final-project">GitHub repository</a>.</em></p>
 <section id="introduction" class="level2" data-number="1">
 <h2 data-number="1" class="anchored" data-anchor-id="introduction"><span class="header-section-number">1</span> Introduction</h2>
@@ -607,7 +623,7 @@ Figure&nbsp;3: Every commit to <code>silver.dhs_daily</code>. Filled dots are sn
 </div>
 </section>
 </div>
-<div class="cell-container"><div class="cell-decorator"><pre>In [2]:</pre></div><div id="tbl-snapshots" class="cell quarto-float quarto-figure quarto-figure-center anchored" data-execution_count="2" data-tbl-colwidths="[10,16,30,10,16,18]">
+<div class="cell-container"><div class="cell-decorator"><pre>In [2]:</pre></div><div id="tbl-snapshots" class="cell quarto-float quarto-figure quarto-figure-center anchored" data-tbl-colwidths="[10,16,30,10,16,18]" data-execution_count="2">
 <figure class="quarto-float quarto-float-tbl figure">
 <figcaption class="quarto-float-caption-top quarto-float-caption quarto-float-tbl" id="tbl-snapshots-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 Table&nbsp;4: The three snapshots of <code>silver.dhs_daily</code>, each read back with <code>VERSION AS OF</code>.
@@ -668,7 +684,7 @@ Table&nbsp;4: The three snapshots of <code>silver.dhs_daily</code>, each read ba
 </div>
 </figure>
 </div></div>
-<div id="b9f0e3a1" class="cell markdown">
+<div id="0679115c" class="cell markdown">
 <p><strong>The old schema is still there.</strong> Snapshot 1 was written before the 5 column renames. Reading it today returns the names the historical file used, such as families_with_children_in, while the current table has the full names. Iceberg tracks columns by ID, not by name, so each rename was a metadata-only commit that rewrote no data. That is why <a href="#fig-time-travel" class="quarto-xref">Figure&nbsp;3</a> shows 8 table versions but only 3 snapshots.</p>
 <p><strong>New days arrive, old days stay.</strong> Between November 30, 2026 and December 13, 2026, the merge added 18 days (November 25, 2026 to December 12, 2026). The latest count moved from 83,209 to 82,764 people. A query <code>VERSION AS OF</code> the earlier snapshot still returns 4,781 days ending November 24, 2026, exactly what an analyst would have seen then.</p>
 <p><strong>DHS did not revise any past day.</strong> The merge compares each day’s total with the stored one. No earlier totals changed, and no days disappeared. That is useful in itself: the published history appears stable, so analyses that use today’s file are not quietly mixing old and new versions of the past.</p>
@@ -737,7 +753,7 @@ Figure&nbsp;7: Average error of each model’s one-month-ahead forecast of peopl
 </div>
 </section>
 </div>
-<div class="cell-container"><div class="cell-decorator"><pre>In [3]:</pre></div><div id="tbl-q3" class="cell quarto-float quarto-figure quarto-figure-center anchored" data-execution_count="3" data-tbl-colwidths="[32,16,17,20,15]">
+<div class="cell-container"><div class="cell-decorator"><pre>In [3]:</pre></div><div id="tbl-q3" class="cell quarto-float quarto-figure quarto-figure-center anchored" data-tbl-colwidths="[32,16,17,20,15]" data-execution_count="3">
 <figure class="quarto-float quarto-float-tbl figure">
 <figcaption class="quarto-float-caption-top quarto-float-caption quarto-float-tbl" id="tbl-q3-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 Table&nbsp;5: Forecast error by model. Gain is the drop in mean absolute error (MAE) against recent trend + season (positive is better); p is from a Diebold-Mariano test.
@@ -822,7 +838,7 @@ Table&nbsp;5: Forecast error by model. Gain is the drop in mean absolute error (
 </div>
 </figure>
 </div></div>
-<div id="4aa6b8c7" class="cell markdown">
+<div id="c9cbf5b6" class="cell markdown">
 <p><strong>Recent trend + season forecasts best</strong>, missing by about 699 people a month, or 1.2% of the count (<a href="#fig-q3" class="quarto-xref">Figure&nbsp;7</a>, <a href="#tbl-q3" class="quarto-xref">Table&nbsp;5</a>). Adding evictions, 311 requests or weather makes it slightly worse each time, and adding all three makes it clearly worse (810 people, p = 0.053): with only a few dozen training months, more inputs mostly add noise.</p>
 <p>The ranking depends on the period. During the surge (January 2023 to June 2024), the trend model beat “same as this month” by a wide margin (916 vs.&nbsp;1,515). Once the count settled (July 2024 on), the simple “same change as last month” did best (460), and evictions helped a little (499 vs.&nbsp;559). Neither difference is significant. I also reran the backtest with the April 2024 jump dropped, with training starting in 2017 or 2021, with a fixed penalty, and counting households instead of people. In one of those runs (training from 2017), evictions edged out the trend model (668 vs.&nbsp;677, p = 0.56), but no driver gave a significant improvement in any run. The answer to question 3 is <strong>no</strong>: these signals do not improve the forecast.</p>
 <section id="limitations-and-future-work" class="level2" data-number="9">
