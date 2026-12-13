@@ -10,3 +10,6 @@ _manuscript/
 .env
 .ipynb_checkpoints/
 .superpowers/
+
+/.quarto/
+**/*.quarto_ipynb
