@@ -1,0 +1,12 @@
+{
+  "hash": "36fb2f975420ea4c22253f93b22f1dac",
+  "result": {
+    "engine": "jupyter",
+    "markdown": "---\ntitle: \"A Shelter Census That Remembers\"\nsubtitle: \"An Iceberg lakehouse for New York City's shelter census, 311 requests and evictions\"\nauthor:\n  - name: Bilal Malik\n    affiliations:\n      - name: Georgetown University, DSAN 6000\ndate: 2026-12-13\nabstract: |\n  Placeholder abstract.\n---\n\n::: {#setup .cell execution_count=1}\n``` {.python .cell-code .hidden}\nimport json, pathlib\nimport datetime as dt\n\nP = pathlib.Path(\"data/processed\")\nload = lambda name: json.loads((P / name).read_text())\nS, Q2, Q3, TT = load(\"stats.json\"), load(\"q2_results.json\"), load(\"q3_results.json\"), load(\"time_travel.json\")\nD = json.loads(pathlib.Path(\"presentation/slide_data.json\").read_text())\n```\n:::\n\n\n:::{#e2dca9b8 .cell .markdown}\n## Introduction\n\nPlaceholder. 4\\,781 days.\n\n## Data\n\n## Architecture\n\n![AWS architecture.](figures/fig0_architecture.png){#fig-arch}\n\n## Loading 23 million 311 requests with Spark\n\n## A census that remembers\n\n## How the shelter population changed\n\n## Do evictions and 311 requests lead the shelter count?\n\n## Do they improve a forecast?\n\n## Limitations and future work\n\n## Conclusion\n\n## References {.unnumbered}\n\n::: {#refs}\n:::\n:::\n\n",
+    "supporting": [
+      "index_files"
+    ],
+    "filters": [],
+    "includes": {}
+  }
+}

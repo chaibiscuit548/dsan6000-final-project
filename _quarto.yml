@@ -1,5 +1,33 @@
 project:
-  type: default
-  render:
-    - report/eda.qmd
-    - report/spark.qmd
+  type: manuscript
+  render: [index.qmd]
+  resources: [report/eda.pdf, report/spark.pdf, presentation/shelter_311_slides.pptx]
+
+manuscript:
+  article: index.qmd
+  code-links:
+    - text: Source code (GitHub)
+      icon: github
+      href: https://github.com/chaibiscuit548/dsan6000-final-project
+
+execute:
+  freeze: auto
+  echo: false
+
+bibliography: references.bib
+
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    number-sections: true
+    fig-cap-location: bottom
+    comments: false
+  typst:
+    papersize: us-letter
+    margin: {x: 0.9in, y: 0.8in}
+    fontsize: 10pt
+    mainfont: Carlito
+    font-paths: fonts
+    number-sections: true
+    toc: false

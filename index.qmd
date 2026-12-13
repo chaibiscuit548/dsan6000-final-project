@@ -1,0 +1,51 @@
+---
+title: "A Shelter Census That Remembers"
+subtitle: "An Iceberg lakehouse for New York City's shelter census, 311 requests and evictions"
+author:
+  - name: Bilal Malik
+    affiliations:
+      - name: Georgetown University, DSAN 6000
+date: 2026-12-13
+abstract: |
+  Placeholder abstract.
+---
+
+```{python}
+#| label: setup
+import json, pathlib
+import datetime as dt
+
+P = pathlib.Path("data/processed")
+load = lambda name: json.loads((P / name).read_text())
+S, Q2, Q3, TT = load("stats.json"), load("q2_results.json"), load("q3_results.json"), load("time_travel.json")
+D = json.loads(pathlib.Path("presentation/slide_data.json").read_text())
+```
+
+## Introduction
+
+Placeholder. `{python} f"{S['days']:,}"` days.
+
+## Data
+
+## Architecture
+
+![AWS architecture.](figures/fig0_architecture.png){#fig-arch}
+
+## Loading 23 million 311 requests with Spark
+
+## A census that remembers
+
+## How the shelter population changed
+
+## Do evictions and 311 requests lead the shelter count?
+
+## Do they improve a forecast?
+
+## Limitations and future work
+
+## Conclusion
+
+## References {.unnumbered}
+
+::: {#refs}
+:::
