@@ -23,6 +23,11 @@ format:
     number-sections: true
     fig-cap-location: bottom
     comments: false
+    format-links:
+      - html            # a bare format name turns off Quarto's default links (html never links to itself)
+      - format: typst
+        text: PDF
+        icon: file-pdf
   typst:
     papersize: us-letter
     margin: {x: 0.9in, y: 0.8in}
