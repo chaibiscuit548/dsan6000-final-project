@@ -7,7 +7,7 @@ author:
       - name: Georgetown University, DSAN 6000
 date: 2026-12-13
 abstract: |
-  Placeholder abstract.
+  New York's Department of Homeless Services publishes a daily count of people in its shelters, but each day's file replaces the last, so no one can see the numbers as they stood on a past day. This project builds an Apache Iceberg lakehouse on AWS that keeps every version of that census and joins it with 23 million 311 service requests and 126,000 evictions. Spark on four EC2 workers loads the 311 table in about six minutes. Iceberg snapshots let us query the census as it was published at each load, including the column names it used before a schema change. With the data in place we ask three questions. The shelter population nearly doubled between August 2021 and November 2023, and families with children made up most of the rise. Neither evictions nor 311 homelessness requests in a community district reliably lead its shelter count. And neither improves a one-month-ahead forecast of the family census, which the recent trend and season predict best.
 ---
 
 ```{python}
@@ -18,34 +18,240 @@ import datetime as dt
 P = pathlib.Path("data/processed")
 load = lambda name: json.loads((P / name).read_text())
 S, Q2, Q3, TT = load("stats.json"), load("q2_results.json"), load("q3_results.json"), load("time_travel.json")
-D = json.loads(pathlib.Path("presentation/slide_data.json").read_text())
+D = json.loads(pathlib.Path("presentation/slide_data.json").read_text())  # numbers first computed for the slides
+sh, L = S["shares"], S["ll79"]
+
+pct = lambda x: f"{x:.0%}"
+about = lambda n: f"{round(n, -2):,.0f}"          # prose numbers, to the nearest hundred
+num = lambda n: f"{n:,}"
+month = lambda d: dt.date.fromisoformat(d[:10]).strftime("%B %Y")
+day = lambda d: dt.date.fromisoformat(d[:10]).strftime("%B %-d, %Y")
+sday = lambda d: dt.date.fromisoformat(d[:10]).strftime("%b %-d, %Y")
+pv = lambda p: f"{p:.3f}" if p < 0.1 else f"{p:.2f}"
+signed = lambda x, f=".1f": format(x, "+" + f).replace("-", "−")
+
+E, C = "evictions", "homeless_311"
+q2 = lambda k, x: Q2[k]["drivers"][x]
+Q3m = Q3["main"]["models"]
+mae = lambda k, m: Q3[k]["models"][m]["mae"]
+
+snaps = TT["snapshots"]
+s1, s_prev, s_last = snaps[0], snaps[-2], snaps[-1]
+dl = TT["diff_latest"]
+mlog = TT["metadata_log"]
+n_renames = sum(a["snapshot_id"] == b["snapshot_id"] for a, b in zip(mlog, mlog[1:]))
+renamed = [c for c in s1["columns"] if c not in s_last["columns"]]
+renamed_ex = "families_with_children_in" if "families_with_children_in" in renamed else renamed[0]
+SITE = "https://chaibiscuit548.github.io/dsan6000-final-project"
 ```
+
+::: {.content-visible when-format="html"}
+*A PDF of this report is under "Other Formats" above. The code is in the [GitHub repository](https://github.com/chaibiscuit548/dsan6000-final-project).*
+:::
 
 ## Introduction
 
-Placeholder. `{python} f"{S['days']:,}"` days.
+Every morning the New York City Department of Homeless Services (DHS) publishes how many people slept in its shelters the night before [@dhs_daily]. That number has moved a lot: it fell after COVID, then nearly doubled as asylum seekers arrived from 2022 on. But the DHS file is overwritten each day. If a count is corrected, or a column is renamed, the old version is gone, so no one can see the shelter system as it was published on a past day.
+
+This project builds a small lakehouse on AWS that keeps every version. Raw pulls from NYC Open Data land in S3 unchanged. Spark cleans them into Apache Iceberg tables [@iceberg], which record each change as a new snapshot that can still be queried later. The same lakehouse holds the city's 311 service requests (23 million rows, the large dataset that needs Spark) and residential evictions, so we can ask what drives shelter demand. The research questions are:
+
+1. How did the shelter population and its mix change from 2013 to 2026, especially during the asylum-seeker arrivals of 2022 to 2024?
+2. Do evictions and 311 homelessness requests in a community district lead its shelter count, and by how many months?
+3. Do these drivers, and the weather, improve a forecast of next month's family shelter count?
+
+Sections 2 to 5 describe the data, the infrastructure, the Spark job and the time-travel layer. Sections 6 to 8 answer the three questions, and section 9 lists what the project does not do.
 
 ## Data
 
+All data is public. Each source is pulled through its API and saved to S3 exactly as it arrived.
+
+| Dataset | Source | Rows | Used for |
+|---|---|---:|---|
+| DHS Daily Report, from March 2021 | @dhs_daily | `{python} num(s_last['rows'] - s1['rows'])` days | Citywide census, updated daily |
+| DHS Daily Report, 2013 to February 2021 | @dhs_daily_hist | `{python} num(s1['rows'])` days | Back-fill (older column names) |
+| Shelter census by community district | @census_cd | 5,711 | District shelter counts (Q2) |
+| 311 Service Requests, 2020 on | @sr311 | 23,320,123 | Homelessness requests (Q2, Q3); the Spark workload |
+| Residential evictions | @evictions | 125,650 | Demand driver (Q2, Q3) |
+| Local Law 79 report | @ll79 | monthly | Checks the DHS count; emergency centers |
+| NOAA GHCN-Daily, Central Park | @ghcnd | daily | Weather control (Q3) |
+
+: Data sources. Row counts are after cleaning. The DHS counts are for the latest snapshot. {#tbl-data tbl-colwidths="[30,30,16,24]"}
+
+The two DHS files meet on March 1, 2021, with no overlap. The older file cuts off five column names, such as `families_with_children_in`, and section 5 uses that to test Iceberg's schema changes. The full data-quality review is in the [EDA milestone report](`{python} SITE`/report/eda.pdf). Its main findings were:
+
+- `{python} S['missing_days']` days are missing, all before 2019. Monthly averages are used, and the gaps are flagged rather than filled.
+- There are four one-day jumps of 1,000 to 1,200 people that never reverse. They are likely changes in how DHS counts.
+- Two 311 homelessness categories were renamed or retired. 18% of requests have no community district, and almost none were recorded from January 31 to February 25, 2026.
+- 1,182 duplicate evictions were removed. Residential evictions are coded both `Residential` and `R`.
+
 ## Architecture
 
-![AWS architecture.](figures/fig0_architecture.png){#fig-arch}
+![The AWS setup. Everything runs in a Learner Lab account. The dev instance pulls the raw data, runs the Spark driver and builds this report; four workers do the heavy Spark work. S3 holds the four layers of the lakehouse.](figures/fig0_architecture.png){#fig-arch}
+
+The lakehouse has four layers, all in one S3 bucket (@fig-arch):
+
+1. **Source.** Python scripts page through the NYC Open Data (Socrata) API 50,000 rows at a time. The 311 pull runs 8 months in parallel and took 59 minutes.
+2. **Bronze.** Raw JSON, unchanged, in one folder per `ingest_date`. Because nothing here is ever edited, any later step can be rerun from it.
+3. **Silver.** Spark reads bronze and writes typed, cleaned Iceberg tables: `sr311`, `evictions`, `census_by_district` and `dhs_daily`. The tables use a Hadoop catalog on S3, so no extra database is needed. New data arrives through `MERGE INTO`, which inserts new rows and updates changed ones.
+4. **Gold.** `gold.district_month` joins everything into one row per community district and month: 59 districts × 83 months = 4,897 rows. A Parquet copy feeds the analysis in pandas and DuckDB.
+
+Two limits in the lab account shaped this design. Its IAM policy blocks instance types larger than "large", so the cluster uses several small workers instead of one big one. And Iceberg 1.12 has no runtime for Spark 4.3, the version used earlier in the course, so the project uses Spark 4.1.4.
 
 ## Loading 23 million 311 requests with Spark
 
-## A census that remembers
+The 311 table is the one dataset too large for a single machine. It has 23.3 million requests from January 2020 to November 2026, with 45 columns: 3.2 GB of gzipped JSON, or about 30 GB uncompressed, almost four times the dev instance's 8 GB of memory. The Spark job types every column, maps each request to one of 59 community districts, and writes `silver.sr311` partitioned by month. It then builds the other silver tables and the gold panel.
 
-## How the shelter population changed
+The cluster ran in Spark standalone mode. The master and driver ran on the dev instance (t3.large), and four m5.large workers (2 vCPUs and 8 GB each, with 40 GB disks) each ran one executor with a 4 GB heap.
 
-## Do evictions and 311 requests lead the shelter count?
+::: {#fig-spark layout="[[61,39]]"}
+![Master UI: 4 workers, 8 cores, and the finished run.](figures/fig3_master_ui.png){#fig-master}
 
-## Do they improve a forecast?
+![Executors tab for the same run.](figures/fig4_executors.png){#fig-executors}
+
+The full load on the cluster (app-20261130182628-0000). Each worker read about 0.8 GB and ran 67 to 89 tasks, with none failed.
+:::
+
+| Step | Iceberg table | Rows | Time |
+|---|---|---:|---:|
+| 311 requests: typed, mapped to districts | `silver.sr311` | 23,320,123 | 314 s |
+| Evictions: residential only, duplicates removed | `silver.evictions` | 125,650 | 17 s |
+| Shelter census by community district | `silver.census_by_district` | 5,711 | 4 s |
+| Daily DHS census, columns renamed in Iceberg | `silver.dhs_daily` | 4,781 | 14 s |
+| District-by-month panel | `gold.district_month` | 4,897 | 24 s |
+| **Total, 4 workers (8 cores)** | | | **373 s** |
+
+: The full Spark job. It read 3.4 GB from S3, wrote 1.3 GB of Parquet and moved only 0.15 GB between machines. Executors did 38.6 minutes of work in 6.2 minutes. {#tbl-job tbl-colwidths="[44,28,16,12]"}
+
+<!-- Timings in this section are from report/spark_runs.md (the run logs are not in the repository). -->
+
+**More machines helped more than more cores.** I repeated the full load with fewer resources (@tbl-scaling). Halving the number of machines made the 311 step 1.75 times slower, but halving the cores on the same four machines cost only 14%. An m5.large's two vCPUs are two threads on one physical core, so a second task on the same machine adds little.
+
+| Cluster | Cores | 311 step | Whole job |
+|---|---:|---:|---:|
+| 4 workers | 8 | 314 s | 373 s |
+| 4 workers, limited to 4 cores (`spark.cores.max`) | 4 | 358 s | 419 s |
+| 2 workers | 4 | 550 s | 613 s |
+
+: Scaling runs on the same input. {#tbl-scaling tbl-colwidths="[52,12,18,18]"}
+
+**The first run failed, and the fix was in the design.** To remove duplicate requests, the first version sorted all 23 million full rows across the cluster. That filled the workers' 8 GB disks, and executors were killed for running out of memory. Each input file holds exactly one month, so the first load now just appends, and each task writes its own month of the table (`write.distribution-mode=none`). No shuffle is needed. Duplicates are checked on the request ID alone, and none were found. Later loads use `MERGE INTO`, which ran in 66 seconds on a re-pulled month. All cluster runs together cost about \$0.30 of EC2 time. The [Spark milestone report](`{python} SITE`/report/spark.pdf) has more detail.
+
+## A census that remembers {#sec-time-travel}
+
+Iceberg never edits a data file in place. Every write adds new files and a new metadata file, and each data-changing write is a numbered *snapshot*. A query can name any snapshot that has not been expired, and it gets the table exactly as it was then, schema included:
+
+```sql
+-- The census as the lakehouse held it on November 30
+SELECT date_of_census, total_individuals_in_shelter
+FROM lh.silver.dhs_daily VERSION AS OF 6854395086359872564
+ORDER BY date_of_census DESC LIMIT 1;
+
+-- The same, by time instead of snapshot id
+SELECT * FROM lh.silver.dhs_daily TIMESTAMP AS OF '2026-12-01 00:00:00';
+```
+
+To test this on real data, I pulled the DHS file again on December 13 and merged it into `silver.dhs_daily`. A short script (`src/time_travel.py`, run in Spark local mode) then read the table's history and queried every snapshot. @fig-time-travel and @tbl-snapshots show the result.
+
+![Every commit to `silver.dhs_daily`. Filled dots are snapshots (new data); hollow dots are metadata-only changes. Each metadata file is a version of the table.](figures/fig5_time_travel.png){#fig-time-travel}
+
+```{python}
+#| label: tbl-snapshots
+#| tbl-colwidths: [10,16,30,10,16,18]
+#| tbl-cap: "The three snapshots of `silver.dhs_daily`, each read back with `VERSION AS OF`."
+#| output: asis
+what = ["Create from historical file", "MERGE current file", "MERGE re-pulled current file"]
+print("| Snapshot | Committed | Operation | Days | Last day | People in shelter that day |")
+print("|---|---|---|---:|---|---:|")
+for i, s in enumerate(snaps):
+    label = what[i] if i < len(what) else s["operation"]
+    print(f"| {i + 1} | {sday(s['committed_at'])} | {label} | {num(s['rows'])} | {sday(s['last_date'])} | {num(s['last_total'])} |")
+```
+
+**The old schema is still there.** Snapshot 1 was written before the `{python} n_renames` column renames. Reading it today returns the names the historical file used, such as `{python} renamed_ex`, while the current table has the full names. Iceberg tracks columns by ID, not by name, so each rename was a metadata-only commit that rewrote no data. That is why @fig-time-travel shows `{python} len(mlog)` table versions but only `{python} len(snaps)` snapshots.
+
+**New days arrive, old days stay.** Between `{python} day(s_prev['committed_at'])` and `{python} day(s_last['committed_at'])`, the merge added `{python} dl['added_days']` days (`{python} day(dl['first_added'])` to `{python} day(dl['last_added'])`). The latest count moved from `{python} num(s_prev['last_total'])` to `{python} num(s_last['last_total'])` people. A query `VERSION AS OF` the earlier snapshot still returns `{python} num(s_prev['rows'])` days ending `{python} day(s_prev['last_date'])`, exactly what an analyst would have seen then.
+
+**DHS did not revise any past day.** The merge compares each day's total with the stored one. `{python} "No" if not dl['revised'] else len(dl['revised'])` earlier totals changed, and `{python} 'no' if not dl['removed_days'] else dl['removed_days']` days disappeared. That is useful in itself: the published history appears stable, so analyses that use today's file are not quietly mixing old and new versions of the past.
+
+So once a day's count is in the lakehouse, it can be read back as published, even if DHS later changes or drops it. The cost is storage. Old data files are kept until their snapshots are expired, which here adds only a few megabytes.
+
+## How the shelter population changed {#sec-q1}
+
+![People in DHS shelters by household type, monthly average. The shaded band marks the main asylum-seeker arrival period.](figures/fig1_census_mix.png){#fig-census}
+
+The number of people in DHS shelters roughly **doubled in 27 months**, from about `{python} about(S['trough_n'])` in `{python} month(S['trough'])` (the low point after COVID) to about `{python} about(S['peak_n'])` in `{python} month(S['peak'])`, including `{python} about(S['children_peak'])` children (@fig-census). **Families with children account for `{python} pct(S['fwc_share_of_rise'])` of that rise**, and their share of everyone in shelter grew from `{python} pct(sh['2021-08-01']['fwc'])` to `{python} pct(sh['2023-11-01']['fwc'])` as asylum seekers arrived.
+
+Since the peak, the count has eased only to about `{python} about(S['latest_n'])`. Families are leaving, but single adults keep arriving: single men now make up `{python} pct(sh['2026-11-01']['men'])` of people in shelter, up from `{python} pct(sh['2014-01-01']['men'])` in 2014.
+
+The DHS count covers only DHS shelters. It matches the DHS figure in the city's Local Law 79 report within `{python} L['max_abs_diff']` people in each of the `{python} L['months_compared']` months where both exist [@ll79]. That report also counts the separate emergency centers for asylum seekers, which held another `{python} about(L['herrc_peak_n'])` people at their peak in `{python} month(L['herrc_peak'])`. That brought the city's total to about `{python} about(L['combined_at_herrc_peak'])`. By `{python} month(L['herrc_latest'])` the centers held only `{python} num(L['herrc_latest_n'])`, yet the DHS count barely fell, which suggests some of their residents moved into DHS shelters.
+
+## Do evictions and 311 requests lead the shelter count? {#sec-q2}
+
+![Monthly residential evictions and 311 homelessness requests, citywide, 3-month rolling average. The shaded band marks the eviction moratorium; the 2026 gap is the 311 outage.](figures/fig2_drivers.png){#fig-drivers}
+
+Citywide, the two signals barely move with the shelter count (@fig-drivers). From 2022 to 2023, the number of people in shelter families rose `{python} pct(D['pct_2022_2023']['fwc'] / 100)` while 311 homelessness requests fell `{python} pct(-D['pct_2022_2023']['homeless_311'] / 100)`. A citywide comparison mixes many things, though, so the test is done district by district.
+
+**Model.** For each community district $i$ and month $t$, the change in people in shelter is regressed on the driver in each of the six previous months:
+
+$$
+\Delta \text{shelter}_{it} = \sum_{k=1}^{6} \beta_k\, x_{i,t-k} + \alpha_i + \gamma_t + \varepsilon_{it}
+$$
+
+Here $x$ is either evictions (per 10) or 311 homelessness requests (per 100), and $\alpha_i$ and $\gamma_t$ are district and month fixed effects. The month effects absorb anything that hits the whole city at once, such as the moratorium or a wave of arrivals. So each $\beta_k$ asks whether a district with *more than its usual* evictions or requests sees its shelter count rise *more than other districts* $k$ months later. The sample is the `{python} Q2['main_evictions']['districts']` districts that host shelters, and standard errors are clustered by district. The test set before the analysis was the joint F-test that all six $\beta_k$ are zero. The evictions panel runs from `{python} month(Q2['main_evictions']['from'] + '-01')` to `{python} month(Q2['main_evictions']['to'] + '-01')`; the 311 panel starts in `{python} month(Q2['main_311']['from'] + '-01')`.
+
+![Estimated change in a district's shelter count one to six months after a rise in evictions (left) or 311 homelessness requests (right). Lines are 95% confidence intervals.](figures/q2_leadlag.png){#fig-q2}
+
+**Evictions: no link.** No single month stands out (@fig-q2, left), and the joint test is not significant (p = `{python} pv(q2('main_evictions', E)['joint_p'])`). The six effects add up to `{python} signed(q2('main_evictions', E)['sum']['b'])` people per 10 extra evictions (95% CI `{python} signed(q2('main_evictions', E)['sum']['lo'])` to `{python} signed(q2('main_evictions', E)['sum']['hi'])`). Only the short window before the moratorium shows a positive link (p = `{python} pv(q2('ev_pre_2020_03', E)['joint_p'])`, `{python} Q2['ev_pre_2020_03']['months']` months). That is too short a window to rely on, and the link vanishes when only families are counted (p = `{python} pv(q2('ev_pre_families', E)['joint_p'])`).
+
+**311 requests: a link that does not hold up.** The 311 test passes at first (p = `{python} pv(q2('main_311', C)['joint_p'])`). The six effects add up to `{python} signed(q2('main_311', C)['sum']['b'])` people per 100 extra requests (95% CI `{python} signed(q2('main_311', C)['sum']['lo'])` to `{python} signed(q2('main_311', C)['sum']['hi'])`). A reverse check also behaves as it should: adding *future* requests to the model, they do not predict today's change (p = `{python} pv(q2('reverse_311', C)['leads_joint_p'])`). But the whole result comes from two months. In June and July 2021, Midtown Manhattan (districts 104 and 105) lost about 3,000 shelter residents as the city moved single adults out of pandemic hotels. Midtown also has many 311 requests. Drop those two months and the link disappears (p = `{python} pv(q2('311_no_jun_jul_2021', C)['joint_p'])`). It also disappears when Midtown is left out (p = `{python} pv(q2('311_no_midtown', C)['joint_p'])`), or when the sample starts in September 2021 (p = `{python} pv(q2('311_from_2021_09', C)['joint_p'])`). Outside Manhattan the link shows up again (p = `{python} pv(q2('311_no_manhattan', C)['joint_p'])`), but there it comes from a single district, Brooklyn 1 (Williamsburg and Greenpoint). Without it, p = `{python} pv(q2('311_no_manhattan_no_bk1', C)['joint_p'])`. Leaving out just these three districts (104, 105 and Brooklyn 1) out of `{python} Q2['main_311']['districts']` gives p = `{python} pv(q2('311_no_3_districts', C)['joint_p'])`.
+
+I ran `{python} len(Q2)` variants of the model in all. These include both drivers together, percentage changes, capped jumps, all 59 districts and the period after August 2022. Every variant where 311 requests were significant kept at least one of those three districts. Evictions were significant in only one variant, the 14-month window before the moratorium. Even in the main 311 model, the six lags explain only `{python} f"{Q2['main_311']['partial_r2']:.1%}"` of the month-to-month variation that district and month effects leave unexplained. The answer to question 2 is **no**: neither evictions nor 311 requests reliably lead a district's shelter count. A link that depends on 3 of `{python} Q2['main_311']['districts']` districts cannot serve as a citywide early warning.
+
+## Do they improve a forecast? {#sec-q3}
+
+Question 3 asks the practical version: would the city forecast next month's shelter count better with these signals? The target is the citywide monthly average of people in families with children, the group that drove the surge.
+
+**Backtest.** For every month from January 2023 to October 2026 (`{python} Q3['main']['n']` months), each model is fit only on data available before that month (from January 2020) and forecasts one month ahead. Every model predicts next month's *change*, which is added to this month's count. The main model is a ridge regression on the last three monthly changes plus a seasonal term ("recent trend + season"). Its penalty is chosen each month using only earlier months. Each driver adds its last three months: evictions, 311 homelessness requests, or weather (average low temperature and the number of freezing days). Two naive baselines set the bar: "same as this month" and "same change as last month".
+
+![Average error of each model's one-month-ahead forecast of people in families with children, January 2023 to October 2026. Lower is better.](figures/q3_forecast.png){#fig-q3}
+
+```{python}
+#| label: tbl-q3
+#| tbl-colwidths: [32,16,17,20,15]
+#| tbl-cap: "Forecast error by model. Gain is the drop in mean absolute error (MAE) against recent trend + season (positive is better); p is from a Diebold-Mariano test."
+#| output: asis
+print("| Model | MAE (people) | Error (% of count) | Gain vs. trend + season | p |")
+print("|---|---:|---:|---:|---:|")
+for m, v in Q3m.items():
+    g = v["vs_trend"]
+    gain = "—" if m == "Recent trend + season" else signed(g["gain"], ".0f")
+    p = "—" if m == "Recent trend + season" else pv(g["p"])
+    print(f"| {'Trend ' + m if m.startswith('+') else m} | {v['mae']:,.0f} | {v['mape']:.1f}% | {gain} | {p} |")
+```
+
+**Recent trend + season forecasts best**, missing by about `{python} f"{Q3m['Recent trend + season']['mae']:,.0f}"` people a month, or `{python} f"{Q3m['Recent trend + season']['mape']:.1f}"`% of the count (@fig-q3, @tbl-q3). Adding evictions, 311 requests or weather makes it slightly worse each time, and adding all three makes it clearly worse (`{python} f"{Q3m['+ all three']['mae']:,.0f}"` people, p = `{python} pv(Q3m['+ all three']['vs_trend']['p'])`): with only a few dozen training months, more inputs mostly add noise.
+
+The ranking depends on the period. During the surge (January 2023 to June 2024), the trend model beat "same as this month" by a wide margin (`{python} f"{mae('2023-01..2024-06', 'Recent trend + season'):,.0f}"` vs. `{python} f"{mae('2023-01..2024-06', 'Same as this month'):,.0f}"`). Once the count settled (July 2024 on), the simple "same change as last month" did best (`{python} f"{mae('2024-07..2026-10', 'Same change as last month'):,.0f}"`), and evictions helped a little (`{python} f"{mae('2024-07..2026-10', '+ evictions'):,.0f}"` vs. `{python} f"{mae('2024-07..2026-10', 'Recent trend + season'):,.0f}"`). Neither difference is significant. I also reran the backtest with the April 2024 jump dropped, with training starting in 2017 or 2021, with a fixed penalty, and counting households instead of people. In one of those runs (training from 2017), evictions edged out the trend model (`{python} f"{mae('train_2017_no_311', '+ evictions'):,.0f}"` vs. `{python} f"{mae('train_2017_no_311', 'Recent trend + season'):,.0f}"`, p = `{python} pv(Q3['train_2017_no_311']['models']['+ evictions']['vs_trend']['p'])`), but no driver gave a significant improvement in any run. The answer to question 3 is **no**: these signals do not improve the forecast.
 
 ## Limitations and future work
 
+**What the data can't show.** The district census records where a shelter is, not where its residents came from. A family evicted in the Bronx may be placed in Brooklyn, which weakens any district-level link. The data also cannot identify asylum seekers or refugees, so the surge can only be seen in its timing. And a 311 request is the caller's view of homelessness, never the homeless person's: callers report people they see on the street, not families in shelters. That may be why the largest rise in shelter families since at least 2013 barely shows up in 311. Fadiman describes a refugee family and their doctors who saw the same illness in different ways [@fadiman1997], and a 311 request likewise records only one side. Blumenstock warns that big data can lose sight of the people in it [@blumenstock2018]. In this project, a 311 link looked strong until two months of hotel moves were removed.
+
+**What the proposal promised but this project did not build:**
+
+- *A day-by-day replay of 2013 to 2026 as a live stream.* Time travel only starts with the first lakehouse load on November 30, 2026. DHS overwrote earlier versions, so they cannot be recovered. A replay would only simulate snapshots, not reveal real revisions, so I demonstrated real snapshots instead (@sec-time-travel).
+- *SCD2 history rows.* Iceberg snapshots give the same "as of" answer without extra columns, so the silver tables keep one row per day.
+- *A Quarto dashboard.* The report's figures cover the same views; an interactive dashboard over the gold table is left for later.
+- *A repeated 311 MERGE after a daily refresh.* The one test merge (section 4) found no changes, because Open Data had not refreshed yet. The DHS merge in section 5 tested the same mechanism on real new data.
+- *A separate series for the emergency centers.* The Local Law 79 data starts in 2023 and is monthly and citywide, too short for the Q2 and Q3 models. Adding monthly asylum-seeker arrivals to the forecast is the most promising next step, since arrivals, not evictions or 311, drove the surge.
+
 ## Conclusion
 
+The DHS daily file overwrites itself; the Iceberg table built from it on S3 keeps every load. Spark on four small workers loads 23 million 311 requests in about six minutes for a few cents, and Iceberg snapshots return the DHS census, and even its old column names, as they were at each load. The analysis found that the shelter population nearly doubled from 2021 to 2023, driven by families with children. The two local signals the city already collects, evictions and 311 requests, neither led that rise nor helped forecast it. Asylum-seeker arrivals, the data most likely to explain it, are not in any of these datasets, and adding them is the next step.
+
+::: {.content-visible when-format="html"}
 ## References {.unnumbered}
+:::
 
 ::: {#refs}
 :::
