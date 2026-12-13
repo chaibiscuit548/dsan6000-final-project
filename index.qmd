@@ -45,6 +45,16 @@ renamed_ex = "families_with_children_in" if "families_with_children_in" in renam
 SITE = "https://chaibiscuit548.github.io/dsan6000-final-project"
 ```
 
+::: {.callout-note title="In brief" icon=false}
+New York City counts the people in its homeless shelters every day, but each day's count replaces the last one online. This project saves every version, so the numbers can be checked later exactly as they were first published.
+
+The count nearly doubled in just over two years, from about `{python} about(S['trough_n'])` people in `{python} month(S['trough'])` to about `{python} about(S['peak_n'])` in `{python} month(S['peak'])`. Most of the increase was families with children, as asylum seekers arrived, and the count has barely come down since.
+
+I tested whether two warning signs the city already collects, evictions and 311 calls about homelessness, showed a rise coming. They did not: neither one predicted where or when shelter numbers would grow, and the best forecast of next month simply follows the recent trend. A likely reason is that the surge came from new arrivals, not evictions, and people call 311 about homelessness they can see on the street, not about families inside shelters.
+
+The rest of this report covers the data, the AWS and Spark setup, and the statistics behind these findings. The [presentation slides](`{python} SITE`/presentation/shelter_311_slides.pptx) tell the same story for a general audience.
+:::
+
 ::: {.content-visible when-format="html"}
 *A PDF of this report is under "Other Formats" above. The code is in the [GitHub repository](https://github.com/chaibiscuit548/dsan6000-final-project).*
 :::
