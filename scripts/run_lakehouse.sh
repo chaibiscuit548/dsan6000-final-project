@@ -4,6 +4,7 @@
 #   MASTER=spark://<ip>:7077 scripts/run_lakehouse.sh [job args] # standalone cluster
 #   WAREHOUSE=s3a://.../_test/warehouse scripts/run_lakehouse.sh --months 2020-02  # test run
 #   CORES_MAX=4 ...   # cap the cores the job may take (scaling comparison on one cluster)
+#   SCRIPT=src/time_travel.py scripts/run_lakehouse.sh       # another job, same packages and catalog
 #
 # Spark 4.1.4, not the 4.3.0 used in HW7: Iceberg has no Spark 4.3 runtime yet (1.12.0 tops out
 # at Spark 4.1), and the 4.1 runtime fails on Spark 4.3 with IncompatibleClassChangeError.
@@ -18,7 +19,7 @@ EXECUTOR_MEMORY="${EXECUTOR_MEMORY:-4g}"
 SHUFFLE_PARTITIONS="${SHUFFLE_PARTITIONS:-48}"
 mkdir -p "$HOME/spark-events" logs
 
-export PYSPARK_PYTHON=python3 PYSPARK_DRIVER_PYTHON=python3
+export PYSPARK_PYTHON="${PYSPARK_PYTHON:-python3}" PYSPARK_DRIVER_PYTHON="${PYSPARK_DRIVER_PYTHON:-python3}"
 
 "$SPARK_HOME/bin/spark-submit" \
   --master "$MASTER" \
@@ -36,4 +37,4 @@ export PYSPARK_PYTHON=python3 PYSPARK_DRIVER_PYTHON=python3
   --conf spark.eventLog.enabled=true \
   --conf spark.eventLog.dir="file://$HOME/spark-events" \
   --conf spark.log.level=WARN \
-  src/spark_lakehouse.py "$@" 2>&1 | tee "logs/lakehouse_$(date +%Y%m%d_%H%M%S).log"
+  "${SCRIPT:-src/spark_lakehouse.py}" "$@" 2>&1 | tee "logs/lakehouse_$(date +%Y%m%d_%H%M%S).log"

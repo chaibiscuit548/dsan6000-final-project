@@ -1,0 +1,128 @@
+{
+ "table": "silver.dhs_daily",
+ "snapshots": [
+  {
+   "snapshot_id": 7605117174067134336,
+   "committed_at": "2026-11-30T18:32:20",
+   "operation": "append",
+   "rows": 2686,
+   "first_date": "2013-08-21",
+   "last_date": "2021-02-28",
+   "last_total": 52015,
+   "columns": [
+    "date_of_census",
+    "adult_families_in_shelter",
+    "adults_in_families_with",
+    "children_in_families_with",
+    "families_with_children_in",
+    "individuals_in_adult_families",
+    "single_adult_men_in_shelter",
+    "single_adult_women_in_shelter",
+    "total_adults_in_shelter",
+    "total_children_in_shelter",
+    "total_individuals_in_families",
+    "total_individuals_in_shelter",
+    "total_single_adults_in_shelter"
+   ]
+  },
+  {
+   "snapshot_id": 6854395086359872564,
+   "committed_at": "2026-11-30T18:32:30",
+   "operation": "overwrite",
+   "rows": 4781,
+   "first_date": "2013-08-21",
+   "last_date": "2026-11-24",
+   "last_total": 83209,
+   "columns": [
+    "date_of_census",
+    "adult_families_in_shelter",
+    "adults_in_families_with_children_in_shelter",
+    "children_in_families_with_children_in_shelter",
+    "families_with_children_in_shelter",
+    "individuals_in_adult_families_in_shelter",
+    "single_adult_men_in_shelter",
+    "single_adult_women_in_shelter",
+    "total_adults_in_shelter",
+    "total_children_in_shelter",
+    "total_individuals_in_families_with_children_in_shelter_",
+    "total_individuals_in_shelter",
+    "total_single_adults_in_shelter"
+   ]
+  },
+  {
+   "snapshot_id": 4062462526150883752,
+   "committed_at": "2026-12-13T22:17:21",
+   "operation": "overwrite",
+   "rows": 4799,
+   "first_date": "2013-08-21",
+   "last_date": "2026-12-12",
+   "last_total": 82764,
+   "columns": [
+    "date_of_census",
+    "adult_families_in_shelter",
+    "adults_in_families_with_children_in_shelter",
+    "children_in_families_with_children_in_shelter",
+    "families_with_children_in_shelter",
+    "individuals_in_adult_families_in_shelter",
+    "single_adult_men_in_shelter",
+    "single_adult_women_in_shelter",
+    "total_adults_in_shelter",
+    "total_children_in_shelter",
+    "total_individuals_in_families_with_children_in_shelter_",
+    "total_individuals_in_shelter",
+    "total_single_adults_in_shelter"
+   ]
+  }
+ ],
+ "metadata_log": [
+  {
+   "timestamp": "2026-11-30T18:32:20",
+   "file": "v1.metadata.json",
+   "snapshot_id": 7605117174067134336
+  },
+  {
+   "timestamp": "2026-11-30T18:32:21",
+   "file": "v2.metadata.json",
+   "snapshot_id": 7605117174067134336
+  },
+  {
+   "timestamp": "2026-11-30T18:32:22",
+   "file": "v3.metadata.json",
+   "snapshot_id": 7605117174067134336
+  },
+  {
+   "timestamp": "2026-11-30T18:32:23",
+   "file": "v4.metadata.json",
+   "snapshot_id": 7605117174067134336
+  },
+  {
+   "timestamp": "2026-11-30T18:32:24",
+   "file": "v5.metadata.json",
+   "snapshot_id": 7605117174067134336
+  },
+  {
+   "timestamp": "2026-11-30T18:32:25",
+   "file": "v6.metadata.json",
+   "snapshot_id": 7605117174067134336
+  },
+  {
+   "timestamp": "2026-11-30T18:32:30",
+   "file": "v7.metadata.json",
+   "snapshot_id": 6854395086359872564
+  },
+  {
+   "timestamp": "2026-12-13T22:17:21",
+   "file": "v8.metadata.json",
+   "snapshot_id": 4062462526150883752
+  }
+ ],
+ "diff_latest": {
+  "from_snapshot": 6854395086359872564,
+  "to_snapshot": 4062462526150883752,
+  "added_days": 18,
+  "first_added": "2026-11-25",
+  "last_added": "2026-12-12",
+  "removed_days": 0,
+  "revised": []
+ }
+}
